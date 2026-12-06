@@ -20,8 +20,14 @@ final class Sticky {
     var audioBookmarkData: Data?
     var audioDuration: Double?
     var audioTranscription: String?
+    // All new fields are Optional so lightweight migration works on existing stores (nil = missing/default).
+    var isShaded: Bool?
+    var width: Double?
+    var height: Double?
+    var isPinned: Bool?
+    var zIndex: Int?
     var vault: Vault?
-    
+
     init(
         id: UUID = UUID(),
         content: String = "",
@@ -35,6 +41,11 @@ final class Sticky {
         audioBookmarkData: Data? = nil,
         audioDuration: Double? = nil,
         audioTranscription: String? = nil,
+        isShaded: Bool? = nil,
+        width: Double? = nil,
+        height: Double? = nil,
+        isPinned: Bool? = nil,
+        zIndex: Int? = nil,
         vault: Vault? = nil
     ) {
         self.id = id
@@ -49,6 +60,11 @@ final class Sticky {
         self.audioBookmarkData = audioBookmarkData
         self.audioDuration = audioDuration
         self.audioTranscription = audioTranscription
+        self.isShaded = isShaded
+        self.width = width
+        self.height = height
+        self.isPinned = isPinned
+        self.zIndex = zIndex
         self.vault = vault
     }
 }
@@ -60,15 +76,28 @@ final class Vault {
     var type: String
     var path: String?
     var lastIndexed: Date?
+    // V2 workspace-scoped state (all Optional for lightweight migration)
+    var sortOrder: Int?
+    var lastFocusedNoteID: UUID?
+    var accentColorHex: String?
+    var systemPrompt: String?
+    var contextSummary: String?
+    var contextSummaryUpdatedAt: Date?
     @Relationship(deleteRule: .cascade, inverse: \Sticky.vault) var stickies: [Sticky]
     @Relationship(deleteRule: .cascade, inverse: \ExternalNote.vault) var externalNotes: [ExternalNote]
-    
+
     init(
         id: UUID = UUID(),
         displayName: String,
         type: String,
         path: String? = nil,
         lastIndexed: Date? = nil,
+        sortOrder: Int? = nil,
+        lastFocusedNoteID: UUID? = nil,
+        accentColorHex: String? = nil,
+        systemPrompt: String? = nil,
+        contextSummary: String? = nil,
+        contextSummaryUpdatedAt: Date? = nil,
         stickies: [Sticky] = [],
         externalNotes: [ExternalNote] = []
     ) {
@@ -77,6 +106,12 @@ final class Vault {
         self.type = type
         self.path = path
         self.lastIndexed = lastIndexed
+        self.sortOrder = sortOrder
+        self.lastFocusedNoteID = lastFocusedNoteID
+        self.accentColorHex = accentColorHex
+        self.systemPrompt = systemPrompt
+        self.contextSummary = contextSummary
+        self.contextSummaryUpdatedAt = contextSummaryUpdatedAt
         self.stickies = stickies
         self.externalNotes = externalNotes
     }

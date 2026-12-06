@@ -16,14 +16,18 @@ struct StickyNoteView: View {
     @Binding var color: Color
     @Binding var audioAttachment: StickyAudioAttachment?
     @ObservedObject var audioPlayer: AudioAttachmentPlayer
+    let currentVaultID: UUID?
+    @Binding var isPinned: Bool
     let onClose: () -> Void
     let onNewSticky: () -> Void
+    let onMoveToNotespace: (Vault) -> Void
+    let onDuplicateToNotespace: (Vault) -> Void
+    let onCopyContextBlock: () -> Void
     @ObservedObject var windowShadeController: WindowShadeController
+    @ObservedObject private var windowManager = StickyWindowManager.shared
     @State private var isHovered = false
-    @State private var isEditing = false
     @State private var isAudioDropTarget = false
     @State private var showsDeleteConfirmation = false
-    @FocusState private var isFocused: Bool
     @Namespace private var morphNamespace
     @AppStorage(StickyTextStyle.fontSizeKey) private var noteFontSize = StickyTextStyle.defaultFontSize
     @AppStorage(StickyTextStyle.designKey) private var noteFontDesign = StickyTextStyle.defaultDesign
@@ -43,6 +47,21 @@ struct StickyNoteView: View {
     private var noteFont: Font {
         .system(size: noteFontSize, design: StickyTextStyle.fontDesign(for: noteFontDesign))
     }
+
+    private var nsNoteFont: NSFont {
+        switch noteFontDesign {
+        case "monospaced":
+            return NSFont.monospacedSystemFont(ofSize: noteFontSize, weight: .regular)
+        case "serif":
+            let base = NSFont.systemFont(ofSize: noteFontSize)
+            return NSFont(descriptor: base.fontDescriptor.withDesign(.serif) ?? base.fontDescriptor, size: noteFontSize) ?? base
+        case "rounded":
+            let base = NSFont.systemFont(ofSize: noteFontSize)
+            return NSFont(descriptor: base.fontDescriptor.withDesign(.rounded) ?? base.fontDescriptor, size: noteFontSize) ?? base
+        default:
+            return NSFont.systemFont(ofSize: noteFontSize)
+        }
+    }
     
     var body: some View {
         Group {
@@ -54,26 +73,24 @@ struct StickyNoteView: View {
                     noteBody
                     statusBar
                 }
+                .overlay(alignment: .bottomLeading) {
+                    WindowResizeGrip()
+                        .frame(width: 22, height: 22)
+                }
             } else {
                 collapsedPill
             }
         }
         .matchedGeometryEffect(id: "stickySurface", in: morphNamespace)
-        .glassEffect(.regular.tint(color.opacity(0.12)), in: .rect(cornerRadius: surfaceCornerRadius))
-        .clipShape(RoundedRectangle(cornerRadius: surfaceCornerRadius, style: .continuous))
-        .overlay {
-            RoundedRectangle(cornerRadius: surfaceCornerRadius, style: .continuous)
-                .strokeBorder(.white.opacity(isHovered ? 0.35 : 0.18), lineWidth: 1)
-        }
+        // One glass surface per note. No clipShape or stroke on top: clipping cuts off the
+        // glass edge and the system already draws its own rim highlight.
+        .glassEffect(.regular.tint(color.opacity(0.25)), in: .rect(cornerRadius: surfaceCornerRadius))
         .animation(.spring(response: 0.38, dampingFraction: 0.72), value: isExpanded)
         .onHover { hovering in
             isHovered = hovering
         }
         .onExitCommand {
-            endEditing()
-        }
-        .overlay {
-            keyboardShortcutCommands
+            NSApp.keyWindow?.makeFirstResponder(nil)
         }
         .overlay {
             if isAudioDropTarget {
@@ -87,6 +104,40 @@ struct StickyNoteView: View {
             isTargeted: $isAudioDropTarget,
             perform: handleAudioDrop
         )
+        .contextMenu {
+            Button {
+                isPinned.toggle()
+            } label: {
+                Label(
+                    isPinned ? "Unpin Note" : "Pin Across All Workspaces",
+                    systemImage: isPinned ? "pin.slash" : "pin"
+                )
+            }
+            Divider()
+            Menu("Color") {
+                ForEach(StickyPalette.colors) { item in
+                    Button(item.name) { color = item.color }
+                }
+            }
+            let otherSpaces = windowManager.notespaces.filter { $0.id != currentVaultID }
+            if !otherSpaces.isEmpty {
+                Menu("Move to Notespace") {
+                    ForEach(otherSpaces) { notespace in
+                        Button(notespace.displayName) { onMoveToNotespace(notespace) }
+                    }
+                }
+                Menu("Duplicate to Notespace") {
+                    ForEach(otherSpaces) { notespace in
+                        Button(notespace.displayName) { onDuplicateToNotespace(notespace) }
+                    }
+                }
+            }
+            Divider()
+            Button("Copy as Context Block", action: onCopyContextBlock)
+            Button("New Sticky", action: onNewSticky)
+            Divider()
+            Button("Delete Note", role: .destructive) { showsDeleteConfirmation = true }
+        }
         .alert("Delete this sticky?", isPresented: $showsDeleteConfirmation) {
             Button("Delete", role: .destructive, action: onClose)
             Button("Cancel", role: .cancel) {}
@@ -113,18 +164,17 @@ struct StickyNoteView: View {
                 }
                 .buttonStyle(.plain)
                 .help("Zoom")
+                Button { isPinned.toggle() } label: {
+                    toolbarIcon(isPinned ? "pin.fill" : "pin", size: 9)
+                }
+                .buttonStyle(.plain)
+                .help(isPinned ? "Unpin" : "Pin Across All Workspaces")
                 Spacer()
                 Button(action: onNewSticky) {
                     toolbarIcon("plus", size: 9)
                 }
                 .buttonStyle(.plain)
                 .help("New Sticky")
-                Button(action: toggleEditing) {
-                    toolbarIcon(isEditing ? "eye" : "info.circle", size: 11)
-                }
-                .buttonStyle(.plain)
-                .opacity(isHovered ? 1 : 0.65)
-                .help(isEditing ? "Preview" : "Edit")
                 Button {
                     showsDeleteConfirmation = true
                 } label: {
@@ -137,9 +187,7 @@ struct StickyNoteView: View {
             .padding(.horizontal, 12)
         }
         .frame(height: windowShadeController.titleBarHeight)
-        .onTapGesture(count: 2) {
-            collapse()
-        }
+        .background(WindowDragRegion(onDoubleClick: collapse))
     }
     private var collapsedPill: some View {
         GlassEffectContainer {
@@ -158,6 +206,11 @@ struct StickyNoteView: View {
                     .lineLimit(1)
                     .truncationMode(.tail)
                     .frame(maxWidth: audioAttachment == nil ? .infinity : 72, alignment: .leading)
+                if isPinned {
+                    Image(systemName: "pin.fill")
+                        .font(.system(size: 8, weight: .medium))
+                        .foregroundStyle(.primary.opacity(0.55))
+                }
                 AudioAttachmentView(
                     attachment: $audioAttachment,
                     player: audioPlayer,
@@ -181,44 +234,28 @@ struct StickyNoteView: View {
             .padding(.horizontal, 12)
         }
         .frame(height: windowShadeController.titleBarHeight)
-        .onTapGesture(count: 2) {
-            expand()
+        .background(WindowDragRegion(onDoubleClick: expand))
+        // The clean padding at each end of the pill is the width-resize grab zone.
+        .overlay(alignment: .leading) {
+            WindowEdgeResizeHandle(edge: .leading).frame(width: 12)
+        }
+        .overlay(alignment: .trailing) {
+            WindowEdgeResizeHandle(edge: .trailing).frame(width: 12)
         }
     }
-    
+
     private var noteBody: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 10) {
-                if isEditing {
-                    TextEditor(text: $content)
-                        .font(noteFont)
-                        .scrollContentBackground(.hidden)
-                        .background(Color.clear)
-                        .focused($isFocused)
-                        .frame(maxWidth: .infinity, minHeight: 200, alignment: .leading)
-                } else if let attributedString = try? AttributedString(markdown: content) {
-                    Text(attributedString)
-                        .font(noteFont)
-                        .foregroundStyle(.primary)
-                        .textSelection(.enabled)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                } else {
-                    Text(content)
-                        .font(noteFont)
-                        .foregroundStyle(.primary)
-                        .textSelection(.enabled)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                }
-                
-                AudioAttachmentView(
-                    attachment: $audioAttachment,
-                    player: audioPlayer,
-                    mode: .expanded
-                )
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
+        // Always editable, like Stickies.app: click and type. TextEditor scrolls itself.
+        VStack(alignment: .leading, spacing: 10) {
+            LinkAwareTextEditor(text: $content, font: nsNoteFont)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+            AudioAttachmentView(
+                attachment: $audioAttachment,
+                player: audioPlayer,
+                mode: .expanded
+            )
         }
-        .frame(maxHeight: .infinity)
         .padding(.horizontal, 16)
         .padding(.top, 12)
     }
@@ -237,57 +274,17 @@ struct StickyNoteView: View {
                 .foregroundStyle(.secondary)
                 .opacity(isHovered ? 1 : 0)
         }
-        .padding(.horizontal, 16)
+        .padding(.leading, 28) // leaves room for the resize grip in the bottom-left corner
+        .padding(.trailing, 16)
         .padding(.bottom, 12)
-    }
-    
-    private var keyboardShortcutCommands: some View {
-        Group {
-            Button(action: beginEditing) {
-                EmptyView()
-            }
-            .keyboardShortcut(.return, modifiers: .command)
-            
-            Button(action: endEditing) {
-                EmptyView()
-            }
-            .keyboardShortcut(.cancelAction)
-        }
-        .frame(width: 0, height: 0)
-        .opacity(0)
-        .accessibilityHidden(true)
     }
     
     private func toolbarIcon(_ systemName: String, size: CGFloat) -> some View {
         Image(systemName: systemName)
             .font(.system(size: size, weight: .bold))
             .foregroundStyle(.primary.opacity(0.75))
-            .frame(width: 18, height: 18)
-            .background(Circle().fill(.white.opacity(0.28)))
-    }
-    
-    private func toggleEditing() {
-        isEditing.toggle()
-        DispatchQueue.main.async {
-            isFocused = isEditing
-        }
-    }
-    
-    private func beginEditing() {
-        if !isExpanded {
-            expand()
-        }
-        
-        isEditing = true
-        
-        DispatchQueue.main.async {
-            isFocused = true
-        }
-    }
-    
-    private func endEditing() {
-        isFocused = false
-        isEditing = false
+            .frame(width: 20, height: 20)
+            .glassEffect(.regular.interactive(), in: .circle)
     }
     
     private func collapse() {
@@ -338,10 +335,222 @@ struct StickyNoteView: View {
     }
 }
 
+/// NSTextView-backed editor with automatic URL detection.
+/// NSTextView exposes isAutomaticLinkDetectionEnabled, which SwiftUI's TextEditor doesn't.
+/// URLs are rendered as blue links; Cmd+Click opens them in the browser (standard macOS behaviour).
+struct LinkAwareTextEditor: NSViewRepresentable {
+    @Binding var text: String
+    var font: NSFont
+
+    func makeNSView(context: Context) -> NSScrollView {
+        let tv = NSTextView()
+        tv.isEditable = true
+        tv.isSelectable = true
+        tv.isRichText = false
+        tv.drawsBackground = false
+        tv.textContainerInset = NSSize(width: 0, height: 4)
+        tv.textContainer?.lineFragmentPadding = 0
+        tv.isVerticallyResizable = true
+        tv.isHorizontallyResizable = false
+        tv.autoresizingMask = [.width]
+        tv.textContainer?.widthTracksTextView = true
+        tv.textContainer?.containerSize = NSSize(width: 0, height: CGFloat.greatestFiniteMagnitude)
+        tv.isAutomaticLinkDetectionEnabled = true
+        tv.isAutomaticSpellingCorrectionEnabled = false
+        tv.font = font
+        tv.textColor = .labelColor
+        tv.string = text
+        tv.delegate = context.coordinator
+        context.coordinator.textView = tv
+
+        let sv = NSScrollView()
+        sv.documentView = tv
+        sv.drawsBackground = false
+        sv.hasVerticalScroller = true
+        sv.autohidesScrollers = true
+        sv.scrollerStyle = .overlay
+        return sv
+    }
+
+    func updateNSView(_ sv: NSScrollView, context: Context) {
+        guard let tv = context.coordinator.textView else { return }
+        if tv.string != text {
+            let sel = tv.selectedRanges
+            tv.string = text
+            let len = (text as NSString).length
+            tv.selectedRanges = sel.map {
+                let r = $0.rangeValue
+                return NSValue(range: NSRange(location: min(r.location, len), length: 0))
+            }
+        }
+        if tv.font != font { tv.font = font }
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator(self) }
+
+    final class Coordinator: NSObject, NSTextViewDelegate {
+        var parent: LinkAwareTextEditor
+        weak var textView: NSTextView?
+        init(_ parent: LinkAwareTextEditor) { self.parent = parent }
+
+        func textDidChange(_ notification: Notification) {
+            guard let tv = notification.object as? NSTextView else { return }
+            parent.text = tv.string
+        }
+    }
+}
+
+/// Invisible title-strip region that drags the window and reports double-clicks.
+/// Replaces isMovableByWindowBackground so text selection in the editor isn't hijacked.
+struct WindowDragRegion: NSViewRepresentable {
+    let onDoubleClick: () -> Void
+
+    func makeNSView(context: Context) -> DragView {
+        let view = DragView()
+        view.onDoubleClick = onDoubleClick
+        return view
+    }
+
+    func updateNSView(_ nsView: DragView, context: Context) {
+        nsView.onDoubleClick = onDoubleClick
+    }
+
+    final class DragView: NSView {
+        var onDoubleClick: (() -> Void)?
+
+        private var hasStartedDrag = false
+
+        override var mouseDownCanMoveWindow: Bool { false }
+
+        // Without this, the first click on an inactive note only activates it,
+        // so a quick double-click arrives as a single click.
+        override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+        override func mouseDown(with event: NSEvent) {
+            hasStartedDrag = false
+            if event.clickCount == 2 {
+                onDoubleClick?()
+            }
+        }
+
+        // Begin the window drag only once the mouse actually moves, so a plain
+        // click or double-click is never swallowed by performDrag's tracking loop.
+        override func mouseDragged(with event: NSEvent) {
+            guard !hasStartedDrag else { return }
+            hasStartedDrag = true
+            window?.performDrag(with: event)
+        }
+    }
+}
+
+/// Bottom-left resize grip with a generous hit target. The system's own edge hit zone on a
+/// borderless window is only a few points, so this resizes manually, keeping the top-right fixed.
+struct WindowResizeGrip: NSViewRepresentable {
+    func makeNSView(context: Context) -> GripView { GripView() }
+    func updateNSView(_ nsView: GripView, context: Context) {}
+
+    final class GripView: NSView {
+        private var startMouse = NSPoint.zero
+        private var startFrame = NSRect.zero
+
+        override var mouseDownCanMoveWindow: Bool { false }
+        override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+        override func resetCursorRects() {
+            addCursorRect(bounds, cursor: .frameResize(position: .bottomLeft, directions: .all))
+        }
+
+        override func draw(_ dirtyRect: NSRect) {
+            // Diagonal lines hugging the bottom-left corner (AppKit origin is bottom-left).
+            let path = NSBezierPath()
+            for offset in stride(from: CGFloat(6), through: 14, by: 4) {
+                path.move(to: NSPoint(x: 4, y: 4 + offset))
+                path.line(to: NSPoint(x: 4 + offset, y: 4))
+            }
+            path.lineWidth = 1.25
+            path.lineCapStyle = .round
+            NSColor.labelColor.withAlphaComponent(0.4).setStroke()
+            path.stroke()
+        }
+
+        override func mouseDown(with event: NSEvent) {
+            guard let window else { return }
+            startMouse = NSEvent.mouseLocation
+            startFrame = window.frame
+        }
+
+        override func mouseDragged(with event: NSEvent) {
+            guard let window else { return }
+            let mouse = NSEvent.mouseLocation
+            let dx = mouse.x - startMouse.x
+            let dy = mouse.y - startMouse.y
+
+            // Left and bottom edges follow the mouse; the top and right edges stay put.
+            var frame = startFrame
+            frame.size.width = max(window.minSize.width, startFrame.width - dx)
+            frame.size.height = max(window.minSize.height, startFrame.height - dy)
+            frame.origin.x = startFrame.maxX - frame.width
+            frame.origin.y = startFrame.maxY - frame.height
+            window.setFrame(frame, display: true)
+        }
+    }
+}
+
+/// Invisible full-height handle at one end of the shaded pill that resizes the window's width.
+/// The opposite edge stays fixed.
+struct WindowEdgeResizeHandle: NSViewRepresentable {
+    enum Edge { case leading, trailing }
+    let edge: Edge
+
+    func makeNSView(context: Context) -> HandleView {
+        let view = HandleView()
+        view.edge = edge
+        return view
+    }
+
+    func updateNSView(_ nsView: HandleView, context: Context) {
+        nsView.edge = edge
+    }
+
+    final class HandleView: NSView {
+        var edge: Edge = .trailing
+        private var startMouseX: CGFloat = 0
+        private var startFrame = NSRect.zero
+
+        override var mouseDownCanMoveWindow: Bool { false }
+        override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+        override func resetCursorRects() {
+            addCursorRect(bounds, cursor: .resizeLeftRight)
+        }
+
+        override func mouseDown(with event: NSEvent) {
+            guard let window else { return }
+            startMouseX = NSEvent.mouseLocation.x
+            startFrame = window.frame
+        }
+
+        override func mouseDragged(with event: NSEvent) {
+            guard let window else { return }
+            let dx = NSEvent.mouseLocation.x - startMouseX
+            var frame = startFrame
+            switch edge {
+            case .trailing:
+                frame.size.width = max(window.minSize.width, startFrame.width + dx)
+            case .leading:
+                frame.size.width = max(window.minSize.width, startFrame.width - dx)
+                frame.origin.x = startFrame.maxX - frame.width
+            }
+            window.setFrame(frame, display: true)
+        }
+    }
+}
+
 @MainActor
 final class WindowShadeController: ObservableObject {
     @Published private(set) var isShaded = false
     let titleBarHeight: CGFloat = 34
+    var onShadeStateChanged: ((Bool) -> Void)?
     private let minimumExpandedHeight: CGFloat = 280
     weak var window: NSWindow? {
         didSet {
@@ -382,12 +591,14 @@ final class WindowShadeController: ObservableObject {
         let deltaHeight = currentFrame.height - targetHeight
         guard deltaHeight > 0 else { return }
         var shadedFrame = currentFrame
-        // Shrink from the bottom: keep the top-left origin fixed, reduce height.
-        // This way the title bar stays in place and the bottom edge comes up.
+        // Shrink from the bottom: keep the top edge fixed. AppKit's origin is bottom-left,
+        // so the origin must move up by the height we remove.
         shadedFrame.size.height = targetHeight
+        shadedFrame.origin.y = currentFrame.maxY - targetHeight
         withAnimation(shadeAnimation) {
             isShaded = true
         }
+        onShadeStateChanged?(true)
         scheduleWindowMutation { [weak window] in
             guard let window else { return }
             window.minSize = NSSize(width: 180, height: targetHeight)
@@ -414,6 +625,10 @@ final class WindowShadeController: ObservableObject {
             targetFrame.size.width = max(expandedFrame.width, currentFrame.width)
             targetFrame.size.height = max(expandedFrame.height, minimumExpandedHeight)
         }
+        // Keep the top edge where the pill is; the bottom-left origin drops by the added height.
+        targetFrame.origin.y = currentFrame.maxY - targetFrame.height
+        // Don't let the grown note run off the bottom (or any edge) of the screen.
+        targetFrame = StickyScreenFit.clamped(targetFrame)
         let expandedMinSize = expandedMinSize
         let expandedMaxSize = expandedMaxSize
         scheduleWindowMutation { [weak self, weak window] in
@@ -443,6 +658,7 @@ final class WindowShadeController: ObservableObject {
                 withAnimation(shadeAnimation) {
                     self.isShaded = false
                 }
+                self.onShadeStateChanged?(false)
             }
         }
     }
@@ -498,8 +714,13 @@ enum StickyNoteTitle {
         color: .constant(.yellow),
         audioAttachment: .constant(nil),
         audioPlayer: AudioAttachmentPlayer(),
+        currentVaultID: nil,
+        isPinned: .constant(false),
         onClose: {},
         onNewSticky: {},
+        onMoveToNotespace: { _ in },
+        onDuplicateToNotespace: { _ in },
+        onCopyContextBlock: {},
         windowShadeController: WindowShadeController()
     )
     .frame(width: 280, height: 320)

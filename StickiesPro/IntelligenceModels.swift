@@ -32,3 +32,9 @@ struct TermEtymology {
     let rootForms: [String]
     let summary: String
 }
+
+/// Plain-text generation result for workspace context summaries.
+@Generable
+struct GeneratedSummary {
+    let text: String
+}

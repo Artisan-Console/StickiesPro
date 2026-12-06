@@ -37,7 +37,35 @@ actor AnalyticsStore {
     }
     
     func prepare() {}
-    
+
+    /// Updates `vault_id` in analytics tables when notes are moved between workspaces.
+    func updateVaultID(for noteIDs: [UUID], to newVaultID: UUID) async {
+        guard !noteIDs.isEmpty else { return }
+        let vaultIDString = newVaultID.uuidString
+        try? await dbQueue.write { db in
+            for id in noteIDs {
+                let idString = id.uuidString
+                try db.execute(
+                    sql: "UPDATE concordance_entry SET vault_id = ? WHERE note_id = ?",
+                    arguments: [vaultIDString, idString]
+                )
+            }
+        }
+    }
+
+    /// Removes all analytics data for the given notes (called before permanent deletion).
+    func deleteAnalytics(for noteIDs: [UUID]) async {
+        guard !noteIDs.isEmpty else { return }
+        try? await dbQueue.write { db in
+            for id in noteIDs {
+                let idString = id.uuidString
+                try db.execute(sql: "DELETE FROM concordance_entry WHERE note_id = ?", arguments: [idString])
+                try db.execute(sql: "DELETE FROM note_embedding WHERE note_id = ?",   arguments: [idString])
+                try db.execute(sql: "DELETE FROM catalog_index   WHERE note_id = ?",  arguments: [idString])
+            }
+        }
+    }
+
     func enqueueNoteForProcessing(_ id: UUID) {
         pendingQueue.append(id)
         print("note queued: \(id)")
