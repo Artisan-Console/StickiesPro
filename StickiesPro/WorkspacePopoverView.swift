@@ -6,6 +6,8 @@ struct WorkspacePopoverView: View {
     @State private var editingID: UUID? = nil
     @State private var editName = ""
     @State private var pendingDelete: Vault? = nil
+    @State private var contextSheetVault: Vault? = nil
+    @State private var includePinned = true
 
     var body: some View {
         VStack(spacing: 0) {
@@ -32,6 +34,7 @@ struct WorkspacePopoverView: View {
                                 editingID = nil
                             },
                             onCancelEdit: { editingID = nil },
+                            onContextSheet: { contextSheetVault = ws },
                             onDelete: { pendingDelete = ws }
                         )
                     }
@@ -59,35 +62,59 @@ struct WorkspacePopoverView: View {
             Divider()
 
             // Footer
-            HStack(spacing: 0) {
-                Button("New Sticky") {
-                    windowManager.createSticky()
-                }
-                .buttonStyle(.plain)
-                .font(.system(size: 11))
-                .foregroundStyle(.secondary)
-                .keyboardShortcut("n", modifiers: .command)
-
-                Spacer()
-
-                SettingsLink {
-                    Image(systemName: "gear")
+            VStack(spacing: 0) {
+                HStack(spacing: 0) {
+                    Button("New Sticky") { windowManager.createSticky() }
+                        .buttonStyle(.plain)
                         .font(.system(size: 11))
                         .foregroundStyle(.secondary)
+                        .keyboardShortcut("n", modifiers: .command)
+                    Spacer()
+                    SettingsLink {
+                        Image(systemName: "gear")
+                            .font(.system(size: 11))
+                            .foregroundStyle(.secondary)
+                    }
+                    .buttonStyle(.plain)
                 }
-                .buttonStyle(.plain)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 7)
+
+                Divider()
+
+                HStack(spacing: 6) {
+                    Toggle("Pinned", isOn: $includePinned)
+                        .toggleStyle(.checkbox)
+                        .font(.system(size: 11))
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    if let vault = windowManager.activeNotespace {
+                        Text("~\(WorkspaceContextExporter.estimatedTokens(vault: vault, stickies: windowManager.stickies, options: .init(includePinned: includePinned))) tokens")
+                            .font(.system(size: 10).monospacedDigit())
+                            .foregroundStyle(.tertiary)
+                    }
+                    Button("Copy Context") {
+                        windowManager.copyWorkspaceContext(includePinned: includePinned)
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .keyboardShortcut("c", modifiers: [.shift, .command])
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 7)
             }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 7)
         }
         .frame(width: 280)
+        .sheet(item: $contextSheetVault) { vault in
+            WorkspaceContextSheet(vault: vault)
+        }
         .alert(deleteAlertTitle, isPresented: .init(
             get: { pendingDelete != nil },
             set: { if !$0 { pendingDelete = nil } }
         )) {
             if let ws = pendingDelete {
                 if let fallback = fallbackVault(for: ws) {
-                    Button("Move to "\(fallback.displayName)" & Delete") {
+                    Button("Move to '\(fallback.displayName)' & Delete") {
                         windowManager.deleteNotespace(ws, moveNotesTo: fallback)
                         pendingDelete = nil
                     }
@@ -101,13 +128,13 @@ struct WorkspacePopoverView: View {
         } message: {
             if let ws = pendingDelete {
                 let n = ws.stickies.count
-                Text(""\(ws.displayName)" contains \(n) \(n == 1 ? "sticky" : "stickies").")
+                Text("'\(ws.displayName)' contains \(n) \(n == 1 ? "sticky" : "stickies").")
             }
         }
     }
 
     private var deleteAlertTitle: String {
-        pendingDelete.map { "Delete "\($0.displayName)"?" } ?? ""
+        pendingDelete.map { "Delete '\($0.displayName)'?" } ?? ""
     }
 
     private func fallbackVault(for vault: Vault) -> Vault? {
@@ -132,6 +159,7 @@ private struct WorkspaceRowView: View {
     let onBeginEdit: () -> Void
     let onCommitEdit: () -> Void
     let onCancelEdit: () -> Void
+    let onContextSheet: () -> Void
     let onDelete: () -> Void
 
     @State private var isHovered = false
@@ -186,6 +214,7 @@ private struct WorkspaceRowView: View {
         .onTapGesture(count: 1) { onSelect() }
         .contextMenu {
             Button("Rename") { onBeginEdit() }
+            Button("Context & Prompt…") { onContextSheet() }
             Divider()
             Button("Delete Workspace", role: .destructive) { onDelete() }
         }
