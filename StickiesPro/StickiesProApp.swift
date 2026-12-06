@@ -18,11 +18,12 @@ struct StickiesProApp: App {
             fatalError("Failed to create SwiftData model container: \(error)")
         }
     }()
-    
+
     @NSApplicationDelegateAdaptor(AppDelegate.self) var appDelegate
-    
+    @ObservedObject private var windowManager = StickyWindowManager.shared
+
     var body: some Scene {
-        // No main window - just like Stickies.app!
+        // No main window — just like Stickies.app!
         Settings {
             StickiesSettingsView()
         }
@@ -30,6 +31,17 @@ struct StickiesProApp: App {
         .commands {
             StickiesCommands()
         }
+
+        MenuBarExtra {
+            WorkspacePopoverView()
+        } label: {
+            HStack(spacing: 5) {
+                Image(systemName: "note.text")
+                Text((windowManager.activeNotespace?.displayName ?? "StickiesPro").prefix(16))
+                    .font(.system(size: 12, weight: .medium))
+            }
+        }
+        .menuBarExtraStyle(.window)
     }
 }
 
@@ -37,12 +49,23 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     var windowManager = StickyWindowManager.shared
     
     func applicationDidFinishLaunching(_ notification: Notification) {
-        // Keep the app in the menu bar so note colors and windows are easy to manage.
         NSApplication.shared.setActivationPolicy(.regular)
-        
+        // Register this delegate as the provider for macOS Services (right-click → Services).
+        NSApp.servicesProvider = self
+        NSUpdateDynamicServices()
         windowManager.configure(modelContext: StickiesProApp.sharedModelContainer.mainContext)
         Task {
             await AnalyticsStore.shared.prepare()
+        }
+    }
+
+    // Receives selected text from macOS Services / Share menu.
+    // The NSMessage key in Info.plist maps to this method name.
+    @objc func newStickyFromService(_ pboard: NSPasteboard, userData: String, error: AutoreleasingUnsafeMutablePointer<NSString?>?) {
+        guard let text = pboard.string(forType: .string), !text.isEmpty else { return }
+        DispatchQueue.main.async {
+            NSApp.activate()
+            StickyWindowManager.shared.createSticky(content: text)
         }
     }
     
@@ -64,6 +87,11 @@ struct StickiesCommands: Commands {
                 windowManager.createSticky()
             }
             .keyboardShortcut("n", modifiers: .command)
+            Button("Copy Workspace Context") {
+                windowManager.copyWorkspaceContext()
+            }
+            .keyboardShortcut("c", modifiers: [.shift, .command])
+            .disabled(windowManager.activeNotespace == nil)
         }
         
         CommandMenu("Color") {
@@ -76,12 +104,20 @@ struct StickiesCommands: Commands {
         }
         
         CommandGroup(after: .sidebar) {
-            Menu("Notespace") {
-                ForEach(windowManager.notespaces) { notespace in
-                    Button(notespace.displayName) {
-                        windowManager.switchNotespace(to: notespace)
+            Menu("Workspace") {
+                ForEach(Array(windowManager.notespaces.prefix(9).enumerated()), id: \.element.id) { idx, ws in
+                    Button(ws.displayName) {
+                        windowManager.switchNotespace(to: ws)
                     }
-                    .disabled(windowManager.activeNotespaceID == notespace.id)
+                    .keyboardShortcut(KeyEquivalent(Character(String(idx + 1))), modifiers: .command)
+                    .disabled(windowManager.activeNotespaceID == ws.id)
+                }
+                if windowManager.notespaces.count > 1 {
+                    Divider()
+                    Button("Previous Workspace") { windowManager.switchToPreviousNotespace() }
+                        .keyboardShortcut("[", modifiers: [.shift, .command])
+                    Button("Next Workspace") { windowManager.switchToNextNotespace() }
+                        .keyboardShortcut("]", modifiers: [.shift, .command])
                 }
             }
         }
