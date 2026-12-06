@@ -33,9 +33,22 @@
 		ED83F0AD2F0BA9CE00BBEC01 /* StickiesProUITests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = StickiesProUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
 
+/* Begin PBXFileSystemSynchronizedBuildFileExceptionSet section */
+		ED3C76C930C51B0B00A2F479 /* Exceptions for "StickiesPro" folder in "StickiesPro" target */ = {
+			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
+			membershipExceptions = (
+				Info.plist,
+			);
+			target = ED83F0952F0BA9CB00BBEC01 /* StickiesPro */;
+		};
+/* End PBXFileSystemSynchronizedBuildFileExceptionSet section */
+
 /* Begin PBXFileSystemSynchronizedRootGroup section */
 		ED83F0982F0BA9CB00BBEC01 /* StickiesPro */ = {
 			isa = PBXFileSystemSynchronizedRootGroup;
+			exceptions = (
+				ED3C76C930C51B0B00A2F479 /* Exceptions for "StickiesPro" folder in "StickiesPro" target */,
+			);
 			path = StickiesPro;
 			sourceTree = "<group>";
 		};
@@ -417,6 +430,7 @@
 				ENABLE_PREVIEWS = YES;
 				ENABLE_USER_SELECTED_FILES = readonly;
 				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = StickiesPro/Info.plist;
 				INFOPLIST_KEY_NSHumanReadableCopyright = "";
 				INFOPLIST_KEY_NSSpeechRecognitionUsageDescription = "StickiesPro can transcribe attached audio locally when you ask it to.";
 				LD_RUNPATH_SEARCH_PATHS = (
@@ -451,6 +465,7 @@
 				ENABLE_PREVIEWS = YES;
 				ENABLE_USER_SELECTED_FILES = readonly;
 				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = StickiesPro/Info.plist;
 				INFOPLIST_KEY_NSHumanReadableCopyright = "";
 				INFOPLIST_KEY_NSSpeechRecognitionUsageDescription = "StickiesPro can transcribe attached audio locally when you ask it to.";
 				LD_RUNPATH_SEARCH_PATHS = (
